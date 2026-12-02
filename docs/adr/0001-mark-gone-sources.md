@@ -12,13 +12,13 @@ Deleting a stale Source isn't always right. Decisions must link to the source th
 
 ## Decision
 
-After loading a new import onto a review branch, `omnigraph-ingest prune` handles each imported Source (`file:` key, under the import's roots) that the new manifest no longer contains:
+After loading a new import onto a review branch, `omnigraph-ingest prune` handles each imported Source (`file:` key, under the import's folders) that the new manifest no longer contains:
 
 1. **Relink.** Links from decisions and checked tasks move to the file's current version: same location fingerprint (the file was edited), otherwise same content fingerprint (it was moved or renamed). The plan marks relinks whose content changed.
 2. **Mark gone.** A Source that is still linked after that keeps its passages and gets `goneSince` set. This happens when a file was deleted, or moved and edited, so there's no match. The canonical Source whose text it relies on is kept and marked too. `goneSince` is an optional `DateTime` on `Source`.
 3. **Delete.** Every other stale Source is deleted with its passages, along with unchecked imported tasks that only linked to deleted sources.
 
-Hand-made sources (keys not starting with `file:`) and sources outside the import's roots are never touched. The command writes a plan first and only applies it with `--apply`, on a review branch.
+Hand-made sources (keys not starting with `file:`) and sources outside the import's folders are never touched. The command writes a plan first and only applies it with `--apply`, on a review branch.
 
 ## Consequences
 

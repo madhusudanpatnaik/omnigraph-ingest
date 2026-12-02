@@ -31,7 +31,7 @@ fn text(data: Extraction) -> String {
 }
 fn workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    for root in &crate::config::policy().roots {
+    for root in &crate::config::policy().folders {
         fs::create_dir_all(dir.path().join(root)).unwrap();
     }
     dir
@@ -40,7 +40,7 @@ fn scan(home: &Path) -> PathBuf {
     let policy = crate::config::policy();
     let projects = ProjectMap {
         rules: policy
-            .roots
+            .folders
             .iter()
             .map(|root| ProjectRule {
                 prefix: home.join(root),

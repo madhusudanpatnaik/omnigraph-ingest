@@ -40,8 +40,11 @@ impl Workspace {
         )
         .unwrap();
         fs::write(
-            home.join("tokens.json"),
-            json!({"act-reader": TOKEN}).to_string(),
+            home.join("token"),
+            format!(
+                "{TOKEN}
+"
+            ),
         )
         .unwrap();
         let workspace = Self { home: directory };
@@ -55,7 +58,8 @@ impl Workspace {
         let policy: Value = serde_json::from_str(policy).unwrap();
         fs::write(
             self.home().join("config.json"),
-            json!({"graph":"knowledge","endpoint":endpoint,"tokens_file":"tokens.json","policy":policy}).to_string(),
+            json!({"graph":"knowledge","endpoint":endpoint,"token_file":"token","policy":policy})
+                .to_string(),
         )
         .unwrap();
     }
@@ -162,10 +166,7 @@ fn a_different_policy_makes_the_manifest_unverified() {
     let workspace = Workspace::new();
     let manifest = workspace.manifest();
     let mut policy: Value = serde_json::from_str(POLICY).unwrap();
-    policy["excluded_directories"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("extra"));
+    policy["exclude"] = json!(["*.tmp"]);
     workspace.config("https://graph.example.test", &policy.to_string());
     let (result, report) = workspace.compare(&manifest, "report.json");
     assert_eq!(result.status.code(), Some(2));

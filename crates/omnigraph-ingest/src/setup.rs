@@ -62,12 +62,12 @@ pub fn init(args: &[String], config: &Path, home: &Path) -> Result<u8, Box<dyn s
     let document = json!({
         "target": target,
         "graph": graph,
-        "policy": {"roots": roots},
+        "policy": {"folders": roots},
     });
     report::save_new(config, &document)?;
     println!(
         "{}",
-        json!({"config":config,"roots":roots,"next":"omnigraph-ingest --all"})
+        json!({"config":config,"folders":roots,"next":"omnigraph-ingest --all"})
     );
     Ok(0)
 }

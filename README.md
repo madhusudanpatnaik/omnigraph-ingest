@@ -105,7 +105,7 @@ Without a catch-all rule, files outside every prefix stay unassigned, and checks
 {
   "target": "my-target",
   "graph": "knowledge",
-  "policy": {"roots": ["Documents/Company", "Projects"]}
+  "policy": {"folders": ["Documents/Company", "Projects"]}
 }
 ```
 
@@ -113,18 +113,27 @@ Without a catch-all rule, files outside every prefix stay unassigned, and checks
 | --- | --- |
 | `target` | `omnigraph` CLI target used to read and write the graph |
 | `graph` | Graph ID |
-| `policy.roots` | Folders to scan; relative paths start at your home folder |
+| `policy.folders` | Folders to scan; relative paths start at your home folder |
 | `project_map` | Your project map (see [Projects](#projects)); relative paths start at your home folder. `--projects` overrides it. |
 | `report_directory` | Where freshness reports go. Default: `~/.local/state/omnigraph-ingest/reports` |
 | `ocr_languages` | Tesseract languages, such as `eng+deu`. Default: `eng` |
-| `writer_actor` | Actor that `prune --apply` requires. Default: `act-agent` |
-| `policy.relocated_roots` | Earlier locations of a root, so references to files that moved there still resolve: `[{"from": "Old/Place", "to": "New/Place"}]` |
-| `policy.excluded_directories` | Folder names to skip. Default: `keyfiles`, `node_modules`, `build`, `dist`, `__pycache__`, `venv`, `.venv` |
-| `policy.excluded_directory_substrings` | Skip folders whose names contain any of these, ignoring case. Default: `sandbox` |
-| `policy.excluded_suffixes` | File endings to skip. Default: `.key`, `.pem`, `.p12`, `.pfx`, `.jks`, `.kdbx` |
-| `policy.credential_names` | Skip files whose names contain any of these. Default: `secret`, `password`, `credentials`, `private_key` |
+| `policy.exclude` | Names to skip (see below) |
+| `policy.moved_folders` | Folders that moved after an import, so the graph's references to the old place still resolve: `[{"from": "Old/Place", "to": "New/Place"}]` |
 
-Hidden files and folders and symbolic links are always skipped. Setting an exclusion list replaces its default, so include the defaults you want to keep.
+### What gets skipped
+
+`exclude` is a list of name patterns. `*` stands for any characters and `?` for one, ignoring case. A pattern ending in `/` skips folders with that name, including everything inside; any other pattern skips files. Without `exclude`, this list applies:
+
+```json
+"exclude": [
+  "node_modules/", "build/", "dist/", "__pycache__/", "venv/", ".venv/", "keyfiles/", "*sandbox*/",
+  "*secret*/", "*password*/", "*credentials*/", "*private_key*/",
+  "*secret*", "*password*", "*credentials*", "*private_key*",
+  "*.key", "*.pem", "*.p12", "*.pfx", "*.jks", "*.kdbx"
+]
+```
+
+Setting `exclude` replaces the whole list, so copy the defaults you want to keep. Hidden files and folders and symbolic links are always skipped, and so are programs (`*.exe`, `*.dll`) inside archives.
 
 Every manifest records a fingerprint of the effective `policy`. If you change it, older manifests are rejected, so run a new scan. A server must use the same `policy`.
 
@@ -150,7 +159,7 @@ omnigraph-ingest prune --manifest PRIVATE/import-1/manifest.json \
   --branch review/import-1 --report PRIVATE/import-1/prune-plan.json
 ```
 
-Check the plan, especially relinks marked `content_changed` and the `mark_gone` entries. Then run the same command with `--apply`. Every write is conditional on the previous commit and leaves a receipt in `prune-plan.writes/`. If a write's outcome is uncertain, the run stops; reconcile the branch before trying again. [ADR 1](docs/adr/0001-mark-gone-sources.md) explains these rules.
+Check the plan, especially relinks marked `content_changed` and the `mark_gone` entries. Then run the same command with `--apply`. `--apply` only runs with a credential that can change the review branch but can neither change `main` nor merge into it, so every cleanup stays reviewable. Every write is conditional on the previous commit and leaves a receipt in `prune-plan.writes/`. If a write's outcome is uncertain, the run stops; reconcile the branch before trying again. [ADR 1](docs/adr/0001-mark-gone-sources.md) explains these rules.
 
 Imported tasks get `status: unverified`: they record what a document said, not the current state of the work.
 
@@ -160,7 +169,7 @@ Imported tasks get `status: unverified`: they record what a document said, not t
 omnigraph-ingest --all                 # or --project SLUG
 ```
 
-This scans the roots, reads the graph's sources, and writes a private JSON report. Exit codes: `0` current, `1` changes found, `2` unverified or error. Unreadable roots, unassigned files and missing hashes never count as current.
+This scans the folders, reads the graph's sources, and writes a private JSON report. Exit codes: `0` current, `1` changes found, `2` unverified or error. Unreadable folders, unassigned files and missing hashes never count as current.
 
 ### On a server
 
@@ -177,8 +186,8 @@ A manifest older than `--max-age-hours` (36 by default) makes the result unverif
 {
   "graph": "knowledge",
   "endpoint": "https://graph.example.com",
-  "tokens_file": ".config/omnigraph-ingest-server/tokens.json",
-  "policy": {"roots": ["Documents/Company", "Projects"]}
+  "token_file": ".config/omnigraph-ingest-server/token",
+  "policy": {"folders": ["Documents/Company", "Projects"]}
 }
 ```
 
@@ -187,9 +196,8 @@ A manifest older than `--max-age-hours` (36 by default) makes the result unverif
 | --- | --- |
 | `graph` | Graph ID |
 | `endpoint` | HTTPS origin of the Omnigraph server |
-| `tokens_file` | JSON file of actor tokens; relative paths start at `$HOME` |
-| `reader_actor` | Key in that file that holds the read-only token. Default: `act-reader` |
-| `policy` | The same `policy` section as the workstations. The roots are relative to each workstation's home folder |
+| `token_file` | File containing only a read-only token for the graph; relative paths start at `$HOME`. Keep it owner-readable. |
+| `policy` | The same `policy` section as the workstations. Its folders are relative to each workstation's home folder |
 
 The token is passed to `curl` on standard input, never as an argument.
 

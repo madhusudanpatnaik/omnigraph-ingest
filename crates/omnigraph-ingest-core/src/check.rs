@@ -125,7 +125,7 @@ pub fn hash_file(path: &Path) -> Result<String, String> {
 pub fn checked_path(policy: &Policy, home: &Path, uri: &str) -> Result<PathBuf, String> {
     let path = policy.local_path(uri, home)?;
     let root = policy
-        .roots
+        .folders
         .iter()
         .map(|root| home.join(root))
         .find(|root| path.starts_with(root))
@@ -392,7 +392,7 @@ mod tests {
                     .as_nanos(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            for root in &crate::policy::test_policy().roots {
+            for root in &crate::policy::test_policy().folders {
                 fs::create_dir_all(home.join(root)).unwrap();
             }
             let path = home.join("Company/notes.txt");

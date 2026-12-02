@@ -9,7 +9,6 @@ use std::{
 pub const CONFIG_ENV: &str = "OMNIGRAPH_INGEST_CONFIG";
 const DEFAULT_CONFIG: &str = ".config/omnigraph-ingest/config.json";
 const DEFAULT_REPORT_DIRECTORY: &str = ".local/state/omnigraph-ingest/reports";
-const DEFAULT_WRITER_ACTOR: &str = "act-agent";
 const DEFAULT_OCR_LANGUAGES: &str = "eng";
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
@@ -21,15 +20,9 @@ pub struct Config {
     pub graph: String,
     pub project_map: Option<PathBuf>,
     pub report_directory: Option<PathBuf>,
-    #[serde(default = "default_writer_actor")]
-    pub writer_actor: String,
     #[serde(default = "default_ocr_languages")]
     pub ocr_languages: String,
     pub policy: Policy,
-}
-
-fn default_writer_actor() -> String {
-    DEFAULT_WRITER_ACTOR.into()
 }
 
 fn default_ocr_languages() -> String {
@@ -68,9 +61,10 @@ pub fn init(explicit: Option<PathBuf>, home: &Path) -> Result<(), String> {
     })?;
     let config: Config = serde_json::from_slice(&bytes)
         .map_err(|error| format!("Invalid configuration {}: {error}", path.display()))?;
-    if config.policy.roots.is_empty() {
-        return Err(format!("{}: policy.roots is empty", path.display()));
-    }
+    config
+        .policy
+        .validate()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     CONFIG
         .set(config)
         .map_err(|_| "configuration already loaded".to_string())

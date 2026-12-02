@@ -7,59 +7,86 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const DEFAULT_EXCLUDED_DIRECTORIES: &[&str] = &[
-    "keyfiles",
-    "node_modules",
-    "build",
-    "dist",
-    "__pycache__",
-    "venv",
-    ".venv",
+/// Name patterns to skip. `*` matches any run of characters and `?` one
+/// character, ignoring case. A trailing `/` makes a pattern apply to folders,
+/// otherwise it applies to files.
+const DEFAULT_EXCLUDE: &[&str] = &[
+    "node_modules/",
+    "build/",
+    "dist/",
+    "__pycache__/",
+    "venv/",
+    ".venv/",
+    "keyfiles/",
+    "*sandbox*/",
+    "*secret*/",
+    "*password*/",
+    "*credentials*/",
+    "*private_key*/",
+    "*secret*",
+    "*password*",
+    "*credentials*",
+    "*private_key*",
+    "*.key",
+    "*.pem",
+    "*.p12",
+    "*.pfx",
+    "*.jks",
+    "*.kdbx",
 ];
-const DEFAULT_EXCLUDED_DIRECTORY_SUBSTRINGS: &[&str] = &["sandbox"];
-const DEFAULT_EXCLUDED_SUFFIXES: &[&str] = &[".key", ".pem", ".p12", ".pfx", ".jks", ".kdbx"];
-const DEFAULT_CREDENTIAL_NAMES: &[&str] = &["secret", "password", "credentials", "private_key"];
+/// Program files inside archives are never extracted.
+const ARCHIVE_EXCLUDE: &[&str] = &["*.exe", "*.dll"];
 
-/// What to scan and what to skip. Omitted exclusion lists use the defaults
-/// above; the fingerprint covers the effective lists, so writing a default out
-/// explicitly does not change it.
+/// What to scan and what to skip. The fingerprint covers the effective
+/// `exclude` list, so writing out the default does not change it.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
-    pub roots: Vec<String>,
+    pub folders: Vec<String>,
     #[serde(default)]
-    relocated_roots: Vec<Relocation>,
-    #[serde(default = "default_excluded_directories")]
-    excluded_directories: Vec<String>,
-    #[serde(default = "default_excluded_directory_substrings")]
-    excluded_directory_substrings: Vec<String>,
-    #[serde(default = "default_excluded_suffixes")]
-    excluded_suffixes: Vec<String>,
-    #[serde(default = "default_credential_names")]
-    credential_names: Vec<String>,
+    moved_folders: Vec<Move>,
+    #[serde(default = "default_exclude")]
+    exclude: Vec<String>,
 }
 
-fn owned(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| (*value).to_owned()).collect()
-}
-fn default_excluded_directories() -> Vec<String> {
-    owned(DEFAULT_EXCLUDED_DIRECTORIES)
-}
-fn default_excluded_directory_substrings() -> Vec<String> {
-    owned(DEFAULT_EXCLUDED_DIRECTORY_SUBSTRINGS)
-}
-fn default_excluded_suffixes() -> Vec<String> {
-    owned(DEFAULT_EXCLUDED_SUFFIXES)
-}
-fn default_credential_names() -> Vec<String> {
-    owned(DEFAULT_CREDENTIAL_NAMES)
+fn default_exclude() -> Vec<String> {
+    DEFAULT_EXCLUDE
+        .iter()
+        .map(|pattern| (*pattern).to_owned())
+        .collect()
 }
 
+/// A folder that used to be at `from`; references to it resolve to `to`.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Relocation {
+struct Move {
     from: String,
     to: String,
+}
+
+/// Case-insensitive glob over a single name, supporting `*` and `?`.
+fn matches(pattern: &str, name: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    let (mut p, mut n) = (0, 0);
+    let (mut star, mut resume) = (None, 0);
+    while n < name.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == name[n]) {
+            p += 1;
+            n += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = Some(p);
+            resume = n;
+            p += 1;
+        } else if let Some(position) = star {
+            p = position + 1;
+            resume += 1;
+            n = resume;
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|character| *character == '*')
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -90,7 +117,7 @@ pub struct Inventory {
 
 impl Policy {
     pub fn relocate(&self, path: &Path, home: &Path) -> PathBuf {
-        for rule in &self.relocated_roots {
+        for rule in &self.moved_folders {
             if let Ok(relative) = path.strip_prefix(home.join(&rule.from)) {
                 return home.join(&rule.to).join(relative);
             }
@@ -103,13 +130,35 @@ impl Policy {
         crate::hex(&Sha256::digest(policy))
     }
 
-    pub fn excludes_directory(&self, name: &str) -> bool {
-        let folded = name.to_lowercase();
-        self.excluded_directories.contains(&folded)
-            || self
-                .excluded_directory_substrings
-                .iter()
-                .any(|part| folded.contains(&part.to_lowercase()))
+    /// Checks the folder list and the exclude patterns.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.folders.is_empty() {
+            return Err("policy.folders is empty".into());
+        }
+        for pattern in &self.exclude {
+            let name = pattern.strip_suffix('/').unwrap_or(pattern);
+            if name.is_empty() || name.contains('/') {
+                return Err(format!(
+                    "exclude pattern {pattern:?} must be one file or folder name, such as \"*.key\" or \"build/\""
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn excludes_folder(&self, name: &str) -> bool {
+        self.exclude.iter().any(|pattern| {
+            pattern
+                .strip_suffix('/')
+                .is_some_and(|pattern| matches(pattern, name))
+        })
+    }
+
+    pub fn excludes_file(&self, name: &str) -> bool {
+        self.exclude
+            .iter()
+            .filter(|pattern| !pattern.ends_with('/'))
+            .any(|pattern| matches(pattern, name))
     }
 
     pub fn archive_member_allowed(&self, name: &str) -> bool {
@@ -123,22 +172,10 @@ impl Policy {
         {
             return false;
         }
-        if parts[..parts.len().saturating_sub(1)]
-            .iter()
-            .any(|part| self.excludes_directory(part))
-        {
-            return false;
-        }
-        let folded = normalized.to_lowercase();
-        !self
-            .credential_names
-            .iter()
-            .any(|part| folded.contains(part))
-            && !self
-                .excluded_suffixes
-                .iter()
-                .chain([".exe".to_owned(), ".dll".to_owned()].iter())
-                .any(|suffix| folded.ends_with(suffix))
+        let (file, folders) = parts.split_last().expect("split yields a part");
+        !folders.iter().any(|folder| self.excludes_folder(folder))
+            && !self.excludes_file(file)
+            && !ARCHIVE_EXCLUDE.iter().any(|pattern| matches(pattern, file))
     }
 
     pub fn excludes_source(&self, uri: &str, home: &Path) -> bool {
@@ -149,7 +186,7 @@ impl Policy {
             && path.parent().is_some_and(|parent| {
                 parent
                     .components()
-                    .any(|part| self.excludes_directory(&part.as_os_str().to_string_lossy()))
+                    .any(|part| self.excludes_folder(&part.as_os_str().to_string_lossy()))
             })
         {
             return true;
@@ -165,7 +202,7 @@ impl Policy {
                         .is_some_and(|path| {
                             path.parent().is_some_and(|parent| {
                                 parent.components().any(|part| {
-                                    self.excludes_directory(&part.as_os_str().to_string_lossy())
+                                    self.excludes_folder(&part.as_os_str().to_string_lossy())
                                 })
                             })
                         })
@@ -184,13 +221,13 @@ impl Policy {
             home,
         );
         if self
-            .roots
+            .folders
             .iter()
             .any(|root| path.starts_with(home.join(root)))
         {
             Ok(path)
         } else {
-            Err("outside approved source roots".into())
+            Err("outside the scanned folders".into())
         }
     }
 
@@ -219,7 +256,7 @@ impl Policy {
     #[cfg(any(test, feature = "scan"))]
     pub fn scan(&self, home: &Path) -> Inventory {
         let mut inventory = Inventory::default();
-        for root in &self.roots {
+        for root in &self.folders {
             let root = home.join(root);
             self.walk(&root, &mut inventory);
         }
@@ -275,16 +312,10 @@ impl Policy {
             }
             let exclusion = if name.starts_with('.') || kind.is_symlink() {
                 Some("hidden_or_symlink")
-            } else if kind.is_dir() && self.excludes_directory(&name) {
-                Some("excluded_directory")
-            } else if !kind.is_dir()
-                && (self.credential_names.iter().any(|part| name.contains(part))
-                    || self
-                        .excluded_suffixes
-                        .iter()
-                        .any(|suffix| name.ends_with(suffix)))
-            {
-                Some("credential_file")
+            } else if kind.is_dir() && self.excludes_folder(&name) {
+                Some("excluded_folder")
+            } else if !kind.is_dir() && self.excludes_file(&name) {
+                Some("excluded_file")
             } else {
                 None
             };
@@ -314,18 +345,46 @@ mod default_tests {
     use super::*;
 
     #[test]
-    fn omitted_lists_match_the_written_out_defaults_and_fingerprint() {
-        let minimal: Policy = serde_json::from_str(r#"{"roots":["Company"]}"#).unwrap();
+    fn omitted_exclude_matches_the_written_out_default_and_fingerprint() {
+        let minimal: Policy = serde_json::from_str(r#"{"folders":["Company"]}"#).unwrap();
         let explicit: Policy = serde_json::from_value(serde_json::json!({
-            "roots": ["Company"],
-            "excluded_directories": DEFAULT_EXCLUDED_DIRECTORIES,
-            "excluded_directory_substrings": DEFAULT_EXCLUDED_DIRECTORY_SUBSTRINGS,
-            "excluded_suffixes": DEFAULT_EXCLUDED_SUFFIXES,
-            "credential_names": DEFAULT_CREDENTIAL_NAMES,
+            "folders": ["Company"],
+            "exclude": DEFAULT_EXCLUDE,
         }))
         .unwrap();
         assert_eq!(minimal.fingerprint(), explicit.fingerprint());
-        assert!(minimal.excludes_directory("node_modules"));
-        assert!(minimal.excludes_directory("My-Sandbox"));
+    }
+
+    #[test]
+    fn default_patterns_separate_folders_from_files() {
+        let policy: Policy = serde_json::from_str(r#"{"folders":["Company"]}"#).unwrap();
+        assert!(policy.excludes_folder("node_modules"));
+        assert!(policy.excludes_folder("My-Sandbox"));
+        assert!(policy.excludes_folder("Passwords"));
+        assert!(!policy.excludes_folder("buildings"));
+        assert!(!policy.excludes_file("build"));
+        assert!(policy.excludes_file("Server.KEY"));
+        assert!(policy.excludes_file("my-password-list.txt"));
+        assert!(!policy.excludes_file("keynote.md"));
+        assert!(!policy.excludes_file("sandbox.md"));
+        assert!(!policy.archive_member_allowed("docs/passwords/list.txt"));
+        assert!(!policy.archive_member_allowed("tools/setup.exe"));
+        assert!(policy.archive_member_allowed("docs/sandbox.md"));
+    }
+
+    #[test]
+    fn glob_handles_stars_and_question_marks() {
+        assert!(matches("*.k?y", "a.key"));
+        assert!(matches("a*b*c", "aXXbYYc"));
+        assert!(!matches("a*b*c", "aXXbYY"));
+        assert!(matches("*", ""));
+        assert!(!matches("?", ""));
+    }
+
+    #[test]
+    fn patterns_must_be_single_names() {
+        let policy: Policy =
+            serde_json::from_str(r#"{"folders":["Company"],"exclude":["docs/build/"]}"#).unwrap();
+        assert!(policy.validate().is_err());
     }
 }

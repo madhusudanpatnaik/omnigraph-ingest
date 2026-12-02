@@ -66,7 +66,7 @@ impl Manifest {
             .iter()
             .map(|path| {
                 let root = policy
-                    .roots
+                    .folders
                     .iter()
                     .map(|root| home.join(root))
                     .find(|root| path.starts_with(root))
@@ -122,7 +122,7 @@ impl Manifest {
             scan_started_at_unix_ms: started,
             scan_finished_at_unix_ms: now_ms(),
             home: home.into(),
-            roots: policy.roots.iter().map(|root| home.join(root)).collect(),
+            roots: policy.folders.iter().map(|root| home.join(root)).collect(),
             policy_fingerprint: policy.fingerprint(),
             projects,
             inventory,
@@ -181,7 +181,7 @@ mod tests {
             scan_finished_at_unix_ms: 100,
             home: "/workstation".into(),
             roots: test_policy()
-                .roots
+                .folders
                 .iter()
                 .map(|root| Path::new("/workstation").join(root))
                 .collect(),

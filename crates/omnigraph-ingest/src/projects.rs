@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 pub fn derive(policy: &Policy, home: &Path) -> Result<ProjectMap, String> {
     let mut folders = vec![];
     let mut roots = vec![];
-    for root in &policy.roots {
+    for root in &policy.folders {
         let root = home.join(root);
         let mut names: Vec<_> = fs::read_dir(&root)
             .into_iter()
@@ -15,7 +15,7 @@ pub fn derive(policy: &Policy, home: &Path) -> Result<ProjectMap, String> {
             .flatten()
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| !name.starts_with('.') && !policy.excludes_directory(name))
+            .filter(|name| !name.starts_with('.') && !policy.excludes_folder(name))
             .collect();
         names.sort();
         for name in names {
@@ -73,7 +73,7 @@ mod tests {
     fn top_level_folders_become_projects_before_their_root() {
         let home = tempfile::tempdir().unwrap();
         let policy = crate::config::policy();
-        for root in &policy.roots {
+        for root in &policy.folders {
             fs::create_dir_all(home.path().join(root)).unwrap();
         }
         for folder in ["Website", "Shop", ".git", "node_modules", "Demo-Sandbox"] {

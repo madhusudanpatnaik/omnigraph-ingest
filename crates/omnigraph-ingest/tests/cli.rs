@@ -392,8 +392,10 @@ operation=$1
 query=''
 expected=''
 snapshot=''
+branch=''
 while [ "$#" -gt 0 ]; do
  case "$1" in
+  --branch) branch=$2; shift;;
   -e) query=$2; shift;;
   --if-commit) expected=$2; shift;;
   --snapshot) snapshot=$2; shift;;
@@ -408,7 +410,10 @@ case "$operation" in
    *) [ "$snapshot" = snapshot0 ]; printf '{"rows":[]}' ;;
   esac;;
  access)
-  if [ -f "$HOME/wrong-role" ]; then printf '{"actor_id":"act-leon","actions":["change"]}'; else printf '{"actor_id":"act-agent","actions":["change"]}'; fi;;
+  if [ "$branch" = main ]; then
+   if [ -f "$HOME/wrong-role" ]; then printf '{"actions":["read","change"]}'; else printf '{"actions":["read"]}'; fi
+  elif [ -f "$HOME/wrong-role" ]; then printf '{"actions":["read","change","branch_merge"]}'
+  else printf '{"actions":["read","change","branch_delete"]}'; fi;;
  mutate)
   [ "$expected" = "$(cat "$HOME/head")" ]
   printf '%s\n' "$query" >> "$HOME/writes"
@@ -575,7 +580,7 @@ fn init_writes_a_minimal_config_that_works_and_never_overwrites_it() {
     let written: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     assert_eq!(
         written,
-        json!({"target":"local","graph":"knowledge","policy":{"roots":["Company","Projects"]}})
+        json!({"target":"local","graph":"knowledge","policy":{"folders":["Company","Projects"]}})
     );
     let again = init(&["--target", "t", "--graph", "g", "--root", "Company"], "");
     assert!(!again.status.success());

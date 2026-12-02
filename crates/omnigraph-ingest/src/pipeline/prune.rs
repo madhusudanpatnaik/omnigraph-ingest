@@ -276,6 +276,46 @@ impl Writer<'_> {
     }
 }
 
+fn actions(target: &str, branch: &str, into: Option<&str>) -> Result<Vec<String>> {
+    let mut command = Command::new("omnigraph");
+    command.args([
+        "access",
+        "--target",
+        target,
+        "--graph",
+        &crate::config::get().graph,
+        "--branch",
+        branch,
+        "--json",
+    ]);
+    if let Some(into) = into {
+        command.args(["--target-branch", into]);
+    }
+    let access: Value = serde_json::from_slice(&process::run(&mut command)?)?;
+    Ok(access["actions"]
+        .as_array()
+        .ok_or("access check returned no actions")?
+        .iter()
+        .filter_map(|action| action.as_str().map(str::to_owned))
+        .collect())
+}
+
+/// Cleanup writes only with a credential that can change the review branch but
+/// can neither change `main` nor merge into it, so a mistake stays reviewable.
+fn require_review_only_credential(target: &str, branch: &str) -> Result<()> {
+    let review = actions(target, branch, Some("main"))?;
+    if !review.iter().any(|action| action == "change") {
+        return Err(format!("cleanup apply needs a credential that can change {branch}").into());
+    }
+    let main = actions(target, "main", None)?;
+    if review.iter().any(|action| action == "branch_merge")
+        || main.iter().any(|action| action == "change")
+    {
+        return Err("cleanup apply refuses credentials that can change or merge into main; use a review-only credential".into());
+    }
+    Ok(())
+}
+
 pub fn run(input: &Path, branch: &str, target: &str, report: &Path, apply: bool) -> Result<()> {
     if !branch.starts_with("review/") || branch.len() == "review/".len() {
         return Err("cleanup requires a review/ branch; main is never accepted".into());
@@ -315,23 +355,7 @@ pub fn run(input: &Path, branch: &str, target: &str, report: &Path, apply: bool)
     if !apply {
         return Ok(());
     }
-    let access: Value = serde_json::from_slice(&process::run(Command::new("omnigraph").args([
-        "access",
-        "--target",
-        target,
-        "--graph",
-        &crate::config::get().graph,
-        "--branch",
-        branch,
-        "--json",
-    ]))?)?;
-    if access["actor_id"] != crate::config::get().writer_actor.as_str()
-        || !access["actions"]
-            .as_array()
-            .is_some_and(|actions| actions.iter().any(|action| action == "change"))
-    {
-        return Err("cleanup apply requires the configured writer_actor credential with review-branch change access".into());
-    }
+    require_review_only_credential(target, branch)?;
     private_dir(&receipts)?;
     let mut writer = Writer {
         target,

@@ -4,7 +4,7 @@ use omnigraph_ingest_core::{
     report::{self, SOURCE_QUERY, Snapshot},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     env, fs,
     io::Write,
@@ -14,7 +14,6 @@ use std::{
 
 const CONFIG_ENV: &str = "OMNIGRAPH_INGEST_SERVER_CONFIG";
 const DEFAULT_CONFIG: &str = ".config/omnigraph-ingest-server/config.json";
-const DEFAULT_READER_ACTOR: &str = "act-reader";
 const API_CONTRACT: &str = "0.14";
 const HTTP_TIMEOUT_SECONDS: &str = "60";
 const HELP: &str = "Compare a workstation manifest from omnigraph-ingest with the graph. Read-only.\n\nomnigraph-ingest-server --manifest MANIFEST.json (--project KEY | --all) --output REPORT.json [--max-age-hours 36] [--config FILE]\n\nConfiguration: --config FILE, then $OMNIGRAPH_INGEST_SERVER_CONFIG, then ~/.config/omnigraph-ingest-server/config.json.\nExit codes: 0 current, 1 changes found, 2 incomplete verification or error.";
@@ -24,14 +23,8 @@ const HELP: &str = "Compare a workstation manifest from omnigraph-ingest with th
 struct Config {
     graph: String,
     endpoint: String,
-    tokens_file: PathBuf,
-    #[serde(default = "default_reader_actor")]
-    reader_actor: String,
+    token_file: PathBuf,
     policy: Policy,
-}
-
-fn default_reader_actor() -> String {
-    DEFAULT_READER_ACTOR.into()
 }
 
 struct Args {
@@ -99,8 +92,13 @@ fn load_config(explicit: Option<PathBuf>, home: &Path) -> Result<Config, String>
         .unwrap_or_else(|| home.join(DEFAULT_CONFIG));
     let bytes = fs::read(&path)
         .map_err(|error| format!("Cannot read configuration {}: {error}", path.display()))?;
-    serde_json::from_slice(&bytes)
-        .map_err(|error| format!("Invalid configuration {}: {error}", path.display()))
+    let config: Config = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Invalid configuration {}: {error}", path.display()))?;
+    config
+        .policy
+        .validate()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(config)
 }
 
 fn read_snapshot(config: &Config, home: &Path) -> Result<Snapshot, Box<dyn std::error::Error>> {
@@ -115,10 +113,13 @@ fn read_snapshot(config: &Config, home: &Path) -> Result<Snapshot, Box<dyn std::
         return Err("endpoint must be an HTTPS origin without credentials or query".into());
     }
     endpoint.set_path(&format!("/graphs/{}/query", config.graph));
-    let tokens: Value = serde_json::from_slice(&fs::read(home.join(&config.tokens_file))?)?;
-    let token = tokens[config.reader_actor.as_str()]
-        .as_str()
-        .ok_or("reader credential is missing")?;
+    let path = home.join(&config.token_file);
+    let token = fs::read_to_string(&path)
+        .map_err(|error| format!("Cannot read token file {}: {error}", path.display()))?;
+    let token = token.trim();
+    if token.is_empty() || token.contains(char::is_whitespace) {
+        return Err(format!("{} must contain exactly one token", path.display()).into());
+    }
     let mut child = Command::new("curl")
         .args([
             "--silent",

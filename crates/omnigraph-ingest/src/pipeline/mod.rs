@@ -177,7 +177,7 @@ pub fn validate_source(source: &Manifest) -> Result<()> {
     }
     let policy = crate::config::policy();
     let roots: Vec<_> = policy
-        .roots
+        .folders
         .iter()
         .map(|root| source.home.join(root))
         .collect();
@@ -214,7 +214,7 @@ pub fn validate_expanded(expanded: &Expanded) -> Result<()> {
     validate_source(&expanded.source)?;
     let policy = crate::config::policy();
     let roots: Vec<_> = policy
-        .roots
+        .folders
         .iter()
         .map(|root| expanded.source.home.join(root))
         .collect();
