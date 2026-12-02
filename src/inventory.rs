@@ -1,0 +1,264 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub roots: Vec<String>,
+    #[serde(default)]
+    relocated_roots: Vec<Relocation>,
+    excluded_directories: Vec<String>,
+    excluded_directory_substrings: Vec<String>,
+    excluded_suffixes: Vec<String>,
+    credential_names: Vec<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Relocation {
+    from: String,
+    to: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct ProjectMap {
+    pub rules: Vec<ProjectRule>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct ProjectRule {
+    pub prefix: PathBuf,
+    pub slug: String,
+    pub name: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct ScanError {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+pub struct Inventory {
+    pub files: Vec<PathBuf>,
+    pub errors: Vec<ScanError>,
+    pub symlinks: Vec<PathBuf>,
+    pub excluded: BTreeMap<String, usize>,
+}
+
+impl Policy {
+    pub fn load() -> Self {
+        crate::config::get().policy.clone()
+    }
+
+    pub fn relocate(&self, path: &Path, home: &Path) -> PathBuf {
+        for rule in &self.relocated_roots {
+            if let Ok(relative) = path.strip_prefix(home.join(&rule.from)) {
+                return home.join(&rule.to).join(relative);
+            }
+        }
+        path.to_owned()
+    }
+
+    pub(crate) fn excludes_directory(&self, name: &str) -> bool {
+        let folded = name.to_lowercase();
+        self.excluded_directories.contains(&folded)
+            || self
+                .excluded_directory_substrings
+                .iter()
+                .any(|part| folded.contains(&part.to_lowercase()))
+    }
+
+    pub(crate) fn archive_member_allowed(&self, name: &str) -> bool {
+        let normalized = name.replace('\\', "/");
+        let parts: Vec<_> = normalized.split('/').collect();
+        if normalized.starts_with('/')
+            || parts.iter().any(|part| {
+                *part == ".." || part.starts_with('.') || part.eq_ignore_ascii_case("__macosx")
+            })
+            || parts.first().is_some_and(|part| part.contains(':'))
+        {
+            return false;
+        }
+        if parts[..parts.len().saturating_sub(1)]
+            .iter()
+            .any(|part| self.excludes_directory(part))
+        {
+            return false;
+        }
+        let folded = normalized.to_lowercase();
+        !self
+            .credential_names
+            .iter()
+            .any(|part| folded.contains(part))
+            && !self
+                .excluded_suffixes
+                .iter()
+                .chain([".exe".to_owned(), ".dll".to_owned()].iter())
+                .any(|suffix| folded.ends_with(suffix))
+    }
+
+    pub fn excludes_source(&self, uri: &str, home: &Path) -> bool {
+        let Ok(url) = url::Url::parse(uri) else {
+            return false;
+        };
+        if let Ok(path) = self.local_path(uri, home)
+            && path.parent().is_some_and(|parent| {
+                parent
+                    .components()
+                    .any(|part| self.excludes_directory(&part.as_os_str().to_string_lossy()))
+            })
+        {
+            return true;
+        }
+        url.fragment().is_some_and(|fragment| {
+            fragment
+                .split('&')
+                .filter_map(|part| part.strip_prefix("member="))
+                .any(|member| {
+                    url::Url::parse(&format!("file:///{member}"))
+                        .ok()
+                        .and_then(|member| member.to_file_path().ok())
+                        .is_some_and(|path| {
+                            path.parent().is_some_and(|parent| {
+                                parent.components().any(|part| {
+                                    self.excludes_directory(&part.as_os_str().to_string_lossy())
+                                })
+                            })
+                        })
+                })
+        })
+    }
+
+    pub fn local_path(&self, uri: &str, home: &Path) -> Result<PathBuf, String> {
+        let url = url::Url::parse(uri).map_err(|error| error.to_string())?;
+        if url.query().is_some() {
+            return Err("file reference contains a query".into());
+        }
+        let path = self.relocate(
+            &url.to_file_path()
+                .map_err(|_| "not a local file reference")?,
+            home,
+        );
+        if self
+            .roots
+            .iter()
+            .any(|root| path.starts_with(home.join(root)))
+        {
+            Ok(path)
+        } else {
+            Err("outside approved source roots".into())
+        }
+    }
+
+    pub fn project<'a>(
+        &self,
+        path: &Path,
+        projects: &'a ProjectMap,
+        home: &Path,
+    ) -> Option<&'a str> {
+        self.project_rule(path, projects, home)
+            .map(|rule| rule.slug.as_str())
+    }
+
+    pub fn project_rule<'a>(
+        &self,
+        path: &Path,
+        projects: &'a ProjectMap,
+        home: &Path,
+    ) -> Option<&'a ProjectRule> {
+        projects
+            .rules
+            .iter()
+            .find(|rule| path.starts_with(self.relocate(&rule.prefix, home)))
+    }
+
+    pub fn scan(&self, home: &Path) -> Inventory {
+        let mut inventory = Inventory::default();
+        for root in &self.roots {
+            let root = home.join(root);
+            self.walk(&root, &mut inventory);
+        }
+        inventory.files.sort();
+        inventory
+    }
+
+    fn walk(&self, directory: &Path, inventory: &mut Inventory) {
+        let entries = match fs::symlink_metadata(directory).and_then(|meta| {
+            if meta.is_dir() && !meta.file_type().is_symlink() {
+                fs::read_dir(directory)
+            } else {
+                Err(std::io::Error::other(
+                    "source directory is not a real directory",
+                ))
+            }
+        }) {
+            Ok(entries) => entries,
+            Err(error) => {
+                inventory.errors.push(ScanError {
+                    path: directory.into(),
+                    reason: error.to_string(),
+                });
+                return;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    inventory.errors.push(ScanError {
+                        path: directory.into(),
+                        reason: error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) => {
+                    inventory.errors.push(ScanError {
+                        path,
+                        reason: error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            if kind.is_symlink() {
+                inventory.symlinks.push(path.clone());
+            }
+            let exclusion = if name.starts_with('.') || kind.is_symlink() {
+                Some("hidden_or_symlink")
+            } else if kind.is_dir() && self.excludes_directory(&name) {
+                Some("excluded_directory")
+            } else if !kind.is_dir()
+                && (self.credential_names.iter().any(|part| name.contains(part))
+                    || self
+                        .excluded_suffixes
+                        .iter()
+                        .any(|suffix| name.ends_with(suffix)))
+            {
+                Some("credential_file")
+            } else {
+                None
+            };
+            if let Some(reason) = exclusion {
+                *inventory.excluded.entry(reason.into()).or_default() += 1;
+            } else if kind.is_dir() {
+                self.walk(&path, inventory);
+            } else if kind.is_file() {
+                inventory.files.push(path);
+            } else {
+                inventory.errors.push(ScanError {
+                    path,
+                    reason: "not a regular file".into(),
+                });
+            }
+        }
+    }
+}

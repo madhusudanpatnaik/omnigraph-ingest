@@ -1,0 +1,28 @@
+[package]
+name = "omnigraph-ingest"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "Import folders of documents into an Omnigraph knowledge graph and check that it stays current"
+license = "MIT"
+repository = "https://github.com/trainvent/omnigraph-ingest"
+readme = "README.md"
+keywords = ["omnigraph", "knowledge-graph", "ingest", "ocr", "document"]
+categories = ["command-line-utilities", "text-processing"]
+
+[dependencies]
+chrono = "0.4.45"
+encoding_rs = "0.8.44"
+libc = "0.2.191"
+mail-parser = { version = "1.0.3", features = ["full_encoding"] }
+regex = "1.13.2"
+roxmltree = "0.21.2"
+scraper = "0.29.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+unicode-casefold = "0.2.0"
+unicode-normalization = "0.1.26"
+url = "2.5.9"
+zip = { version = "=9.0.3", default-features = false, features = ["bzip2", "deflate", "lzma"] }
