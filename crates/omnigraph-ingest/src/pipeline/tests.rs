@@ -1,5 +1,5 @@
 use super::*;
-use crate::inventory::{ProjectMap, ProjectRule};
+use omnigraph_ingest_core::policy::{ProjectMap, ProjectRule};
 use std::{
     io::{Read, Write},
     process::Command,
@@ -31,13 +31,13 @@ fn text(data: Extraction) -> String {
 }
 fn workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    for root in Policy::load().roots {
+    for root in &crate::config::policy().roots {
         fs::create_dir_all(dir.path().join(root)).unwrap();
     }
     dir
 }
 fn scan(home: &Path) -> PathBuf {
-    let policy = Policy::load();
+    let policy = crate::config::policy();
     let projects = ProjectMap {
         rules: policy
             .roots
@@ -49,7 +49,7 @@ fn scan(home: &Path) -> PathBuf {
             })
             .collect(),
     };
-    let manifest = Manifest::capture(home, projects, &policy);
+    let manifest = Manifest::capture(home, projects, policy);
     let path = home.join("scan.json");
     write_json(&path, &manifest).unwrap();
     path

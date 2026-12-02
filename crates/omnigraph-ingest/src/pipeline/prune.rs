@@ -86,7 +86,7 @@ pub fn build_plan(
         );
     }
     let mut stale = BTreeMap::new();
-    let policy = crate::inventory::Policy::load();
+    let policy = crate::config::policy();
     let loaded: BTreeSet<_> = rows(sources)?
         .iter()
         .map(|row| string(row, "s.slug"))

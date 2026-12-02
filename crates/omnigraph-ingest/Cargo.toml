@@ -1,0 +1,29 @@
+[package]
+name = "omnigraph-ingest"
+description = "Workstation tool: scan folders, import documents into an Omnigraph knowledge graph and check that it stays current"
+readme = "../../README.md"
+categories = ["command-line-utilities", "text-processing"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+
+[dependencies]
+omnigraph-ingest-core = { workspace = true, features = ["scan"] }
+chrono.workspace = true
+encoding_rs.workspace = true
+libc.workspace = true
+mail-parser.workspace = true
+regex.workspace = true
+roxmltree.workspace = true
+scraper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+unicode-casefold.workspace = true
+unicode-normalization.workspace = true
+url.workspace = true
+zip.workspace = true

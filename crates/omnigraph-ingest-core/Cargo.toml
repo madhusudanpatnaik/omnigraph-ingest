@@ -1,0 +1,19 @@
+[package]
+name = "omnigraph-ingest-core"
+description = "Source policy, manifest format and freshness comparison shared by omnigraph-ingest and omnigraph-ingest-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+
+[features]
+# File-system scanning and hashing. The server package never enables it.
+scan = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+url.workspace = true

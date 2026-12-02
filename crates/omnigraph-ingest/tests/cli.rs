@@ -88,8 +88,9 @@ fn new_file_is_reported_with_project_commit_and_private_permissions() {
     assert_eq!(
         output.status.code(),
         Some(1),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        fs::read_to_string(workspace.directory.join("report.json")).unwrap_or_default()
     );
     let report: Value =
         serde_json::from_slice(&fs::read(workspace.directory.join("report.json")).unwrap())
@@ -241,103 +242,6 @@ fn archive_import_filters_sandbox_directories_without_filtering_sandbox_filename
     let sources =
         fs::read_to_string(workspace.directory.join("batches/000-sources.jsonl")).unwrap();
     assert!(sources.contains("Example — bundle.zip!/docs/keep.md"));
-}
-
-#[test]
-fn server_comparison_uses_manifest_without_accessing_original_files() {
-    let workspace = Workspace::new();
-    fs::write(workspace.directory.join("Company/new.md"), b"new document").unwrap();
-    let manifest = workspace.directory.join("manifest.json");
-    let scan = ingest()
-        .arg("scan")
-        .arg("--projects")
-        .arg(workspace.directory.join("projects.json"))
-        .arg("--output")
-        .arg(&manifest)
-        .env("HOME", &workspace.directory)
-        .env("PATH", "/no-database-cli")
-        .output()
-        .unwrap();
-    assert!(
-        scan.status.success(),
-        "{}",
-        String::from_utf8_lossy(&scan.stderr)
-    );
-    let payload = fs::read_to_string(&manifest).unwrap();
-    assert!(!payload.contains("new document"));
-    for root in ["Company", "Shared", "Projects"] {
-        fs::remove_dir_all(workspace.directory.join(root)).unwrap();
-    }
-    let output = ingest()
-        .arg("--all")
-        .arg("--manifest")
-        .arg(&manifest)
-        .arg("--output")
-        .arg(workspace.directory.join("server-report.json"))
-        .env("HOME", &workspace.directory)
-        .env(
-            "PATH",
-            format!(
-                "{}:{}",
-                workspace.directory.join("bin").display(),
-                std::env::var("PATH").unwrap()
-            ),
-        )
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let report: Value =
-        serde_json::from_slice(&fs::read(workspace.directory.join("server-report.json")).unwrap())
-            .unwrap();
-    assert_eq!(report["unindexed_files"][0]["state"], "new");
-    assert_eq!(report["manifest_status"], "current");
-}
-
-#[test]
-fn overdue_or_missing_manifest_is_explicitly_unverified() {
-    let workspace = Workspace::new();
-    let manifest = workspace.directory.join("manifest.json");
-    assert!(
-        ingest()
-            .arg("scan")
-            .arg("--projects")
-            .arg(workspace.directory.join("projects.json"))
-            .arg("--output")
-            .arg(&manifest)
-            .env("HOME", &workspace.directory)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let mut payload: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    payload["scan_started_at_unix_ms"] = json!(1);
-    payload["scan_finished_at_unix_ms"] = json!(2);
-    fs::write(&manifest, payload.to_string()).unwrap();
-    for (input, output) in [
-        (&manifest, "overdue.json"),
-        (&workspace.directory.join("absent.json"), "missing.json"),
-    ] {
-        let output_path = workspace.directory.join(output);
-        let result = ingest()
-            .arg("--all")
-            .arg("--manifest")
-            .arg(input)
-            .arg("--output")
-            .arg(&output_path)
-            .env("HOME", &workspace.directory)
-            .env("PATH", "/no-database-cli")
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(2));
-        let report: Value = serde_json::from_slice(&fs::read(output_path).unwrap()).unwrap();
-        assert_eq!(report["status"], "unverified");
-        assert_eq!(report["manifest_status"], "missing_invalid_or_overdue");
-    }
 }
 
 #[test]

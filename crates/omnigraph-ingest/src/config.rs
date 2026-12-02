@@ -1,4 +1,4 @@
-use crate::inventory::Policy;
+use omnigraph_ingest_core::policy::Policy;
 use serde::Deserialize;
 use std::{
     env, fs,
@@ -9,7 +9,6 @@ use std::{
 pub const CONFIG_ENV: &str = "OMNIGRAPH_INGEST_CONFIG";
 const DEFAULT_CONFIG: &str = ".config/omnigraph-ingest/config.json";
 const DEFAULT_REPORT_DIRECTORY: &str = ".local/state/omnigraph-ingest/reports";
-const DEFAULT_READER_ACTOR: &str = "act-reader";
 const DEFAULT_WRITER_ACTOR: &str = "act-agent";
 const DEFAULT_OCR_LANGUAGES: &str = "eng";
 
@@ -22,17 +21,11 @@ pub struct Config {
     pub graph: String,
     pub project_map: Option<PathBuf>,
     pub report_directory: Option<PathBuf>,
-    #[serde(default = "default_reader_actor")]
-    pub reader_actor: String,
     #[serde(default = "default_writer_actor")]
     pub writer_actor: String,
     #[serde(default = "default_ocr_languages")]
     pub ocr_languages: String,
     pub policy: Policy,
-}
-
-fn default_reader_actor() -> String {
-    DEFAULT_READER_ACTOR.into()
 }
 
 fn default_writer_actor() -> String {
@@ -85,4 +78,8 @@ pub fn get() -> &'static Config {
         serde_json::from_str(include_str!("../tests/fixtures/config.json"))
             .expect("valid test configuration")
     })
+}
+
+pub fn policy() -> &'static Policy {
+    &get().policy
 }

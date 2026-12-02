@@ -642,12 +642,13 @@ dependencies = [
 
 [[package]]
 name = "omnigraph-ingest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "encoding_rs",
  "libc",
  "mail-parser",
+ "omnigraph-ingest-core",
  "regex",
  "roxmltree",
  "scraper",
@@ -659,6 +660,27 @@ dependencies = [
  "unicode-normalization",
  "url",
  "zip",
+]
+
+[[package]]
+name = "omnigraph-ingest-core"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+]
+
+[[package]]
+name = "omnigraph-ingest-server"
+version = "0.2.0"
+dependencies = [
+ "omnigraph-ingest-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]

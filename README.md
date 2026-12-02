@@ -9,25 +9,36 @@ Turn folders of documents into a searchable [Omnigraph](https://github.com/Moder
 
 Nothing writes to the graph except `prune --apply`, and that refuses to run anywhere but a `review/` branch. You load the batches yourself with `omnigraph load`.
 
+## Two packages
+
+| Package | Runs on | Can |
+| --- | --- | --- |
+| `omnigraph-ingest` | Each workstation that has the files | Scan, import, prune, check freshness locally |
+| `omnigraph-ingest-server` | The server next to the graph | Compare manifests that workstations send, read-only |
+
+The server package can't read source files, import or write to the graph: that code isn't compiled into it. It reads the graph only over HTTPS with a read-only token. Both packages share the manifest format and policy check from `omnigraph-ingest-core`, so install the same version everywhere.
+
 ## Install
 
 ```sh
-cargo install --locked --git https://github.com/trainvent/omnigraph-ingest
+cargo install --locked --git https://github.com/trainvent/omnigraph-ingest omnigraph-ingest          # workstation
+cargo install --locked --git https://github.com/trainvent/omnigraph-ingest omnigraph-ingest-server   # server
 ```
 
-This needs Rust 1.98 or newer. At runtime, the tool also uses:
+Add `--tag vX.Y.Z` to install a release. This needs Rust 1.98 or newer. At runtime, the workstation package also uses:
 
 | Program | Needed for |
 | --- | --- |
 | `omnigraph` CLI | Reading the graph and running `prune` |
-| `curl` | Freshness checks against an HTTPS endpoint (`--endpoint`) |
 | Poppler (`pdftotext`, `pdftoppm`) | Extracting text from PDFs |
 | Tesseract (with your languages) | OCR of scanned PDFs and images |
+
+The server package only needs `curl`.
 
 ## Set up
 
 1. Create the graph with [`schema.pg`](schema.pg), or add its `Project`, `Source` and `Passage` types and their edges to your schema. `prune` also reads `Decision`, `Task` and their `DocumentedIn` and `RequestedIn` links.
-2. Copy [`config.example.json`](config.example.json) to `~/.config/omnigraph-ingest/config.json` and edit it. You can also point to a different file with `--config FILE` or `OMNIGRAPH_INGEST_CONFIG`.
+2. On each workstation, copy [`config.example.json`](config.example.json) to `~/.config/omnigraph-ingest/config.json` and edit it. You can also point to a different file with `--config FILE` or `OMNIGRAPH_INGEST_CONFIG`.
 3. Write a project map: a JSON object with a `rules` list. The first rule whose absolute `prefix` contains a file assigns that file's project, so put more specific prefixes first:
 
    ```json
@@ -37,7 +48,7 @@ This needs Rust 1.98 or newer. At runtime, the tool also uses:
    ]}
    ```
 
-### Configuration
+### Workstation configuration
 
 | Key | Meaning |
 | --- | --- |
@@ -45,7 +56,6 @@ This needs Rust 1.98 or newer. At runtime, the tool also uses:
 | `graph` | Graph ID |
 | `project_map` | Default project map; relative paths start at `$HOME`. Use `--projects` to choose a different one. |
 | `report_directory` | Where freshness reports go. Default: `~/.local/state/omnigraph-ingest/reports` |
-| `reader_actor` | Key in the `--tokens-file` JSON that holds the read token. Default: `act-reader` |
 | `writer_actor` | Actor that `prune --apply` requires. Default: `act-agent` |
 | `ocr_languages` | Tesseract languages, such as `eng+deu`. Default: `eng` |
 | `policy.roots` | Folders to scan; relative paths start at `$HOME` |
@@ -55,7 +65,7 @@ This needs Rust 1.98 or newer. At runtime, the tool also uses:
 | `policy.excluded_suffixes` | File endings to skip, such as key files |
 | `policy.credential_names` | Skip files whose names contain any of these |
 
-Every manifest records a fingerprint of the `policy` section. If you change the policy, older manifests are rejected, so run a new scan.
+Every manifest records a fingerprint of the `policy` section. If you change the policy, older manifests are rejected, so run a new scan. The server's `policy` must be identical.
 
 ## Import
 
@@ -91,15 +101,26 @@ omnigraph-ingest --all                 # or --project SLUG
 
 This scans the roots, reads the graph's sources, and writes a private JSON report. Exit codes: `0` current, `1` changes found, `2` unverified or error. Unreadable roots, unassigned files and missing hashes never count as current.
 
-To run the comparison on a server that can't see the files, scan on the workstation and send the manifest across:
+### On a server
+
+The server compares without seeing the files: each workstation scans and sends its manifest, for example with `scp` on a timer.
 
 ```sh
-omnigraph-ingest scan --output manifest.json                       # workstation
-omnigraph-ingest --all --manifest manifest.json \
-  --endpoint https://graph.example.com --tokens-file tokens.json   # server
+omnigraph-ingest scan --output manifest.json                                  # workstation
+omnigraph-ingest-server --all --manifest manifest.json --output report.json   # server
 ```
 
-A manifest older than `--max-age-hours` (36 by default) makes the result unverified.
+A manifest older than `--max-age-hours` (36 by default) makes the result unverified. Configure the server in `~/.config/omnigraph-ingest-server/config.json`, starting from [`server-config.example.json`](server-config.example.json), or pass `--config FILE` or set `OMNIGRAPH_INGEST_SERVER_CONFIG`:
+
+| Key | Meaning |
+| --- | --- |
+| `graph` | Graph ID |
+| `endpoint` | HTTPS origin of the Omnigraph server |
+| `tokens_file` | JSON file of actor tokens; relative paths start at `$HOME` |
+| `reader_actor` | Key in that file that holds the read-only token. Default: `act-reader` |
+| `policy` | The same `policy` section as the workstations |
+
+The token is passed to `curl` on standard input, never as an argument.
 
 ## Privacy and safety
 
@@ -111,9 +132,11 @@ A manifest older than `--max-age-hours` (36 by default) makes the result unverif
 ## Development
 
 ```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+`crates/omnigraph-ingest-core` holds the policy, manifest format and comparison; its `scan` feature adds file scanning and only the workstation package enables it.
 
 ## License
 

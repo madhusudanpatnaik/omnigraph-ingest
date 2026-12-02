@@ -1,15 +1,19 @@
+use crate::policy::{Inventory, Policy, ProjectMap};
+#[cfg(any(test, feature = "scan"))]
 use crate::{
-    check::{checked_path, hash_file, hex},
-    inventory::{Inventory, Policy, ProjectMap},
+    check::{checked_path, hash_file},
+    hex,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "scan"))]
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
-    fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
+#[cfg(any(test, feature = "scan"))]
+use std::{fs, path::Path};
 
 pub const FORMAT_VERSION: u32 = 2;
 pub const DEFAULT_MAX_AGE_HOURS: u64 = 36;
@@ -52,12 +56,8 @@ pub fn now_ms() -> u64 {
         .expect("timestamp fits u64")
 }
 
-fn policy_fingerprint() -> String {
-    let policy = serde_json::to_vec(&Policy::load()).expect("serializable policy");
-    hex(&Sha256::digest(policy))
-}
-
 impl Manifest {
+    #[cfg(any(test, feature = "scan"))]
     pub fn capture(home: &Path, projects: ProjectMap, policy: &Policy) -> Self {
         let started = now_ms();
         let inventory = policy.scan(home);
@@ -123,7 +123,7 @@ impl Manifest {
             scan_finished_at_unix_ms: now_ms(),
             home: home.into(),
             roots: policy.roots.iter().map(|root| home.join(root)).collect(),
-            policy_fingerprint: policy_fingerprint(),
+            policy_fingerprint: policy.fingerprint(),
             projects,
             inventory,
             files,
@@ -134,7 +134,7 @@ impl Manifest {
         if self.version != FORMAT_VERSION {
             return Err("unsupported manifest version".into());
         }
-        if self.policy_fingerprint != policy_fingerprint() {
+        if self.policy_fingerprint != policy.fingerprint() {
             return Err("manifest uses a different source policy; publish a new scan".into());
         }
         if self.scan_started_at_unix_ms > self.scan_finished_at_unix_ms
@@ -171,6 +171,8 @@ impl Manifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::policy::test_policy;
+    use std::path::Path;
 
     fn empty() -> Manifest {
         Manifest {
@@ -178,12 +180,12 @@ mod tests {
             scan_started_at_unix_ms: 100,
             scan_finished_at_unix_ms: 100,
             home: "/workstation".into(),
-            roots: Policy::load()
+            roots: test_policy()
                 .roots
                 .iter()
                 .map(|root| Path::new("/workstation").join(root))
                 .collect(),
-            policy_fingerprint: policy_fingerprint(),
+            policy_fingerprint: test_policy().fingerprint(),
             projects: ProjectMap { rules: vec![] },
             inventory: Inventory::default(),
             files: vec![],
@@ -192,7 +194,7 @@ mod tests {
 
     #[test]
     fn validity_requires_recent_matching_policy_and_consistent_timestamps() {
-        let policy = Policy::load();
+        let policy = test_policy();
         let manifest = empty();
         assert!(manifest.validate(&policy, 101, 36).is_ok());
         assert!(
@@ -211,7 +213,7 @@ mod tests {
 
     #[test]
     fn malformed_or_out_of_scope_inventory_is_rejected() {
-        let policy = Policy::load();
+        let policy = test_policy();
         let mut manifest = empty();
         manifest.files.push(FileObservation {
             path: "/private.txt".into(),

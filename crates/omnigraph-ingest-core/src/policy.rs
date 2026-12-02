@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "scan"))]
+use std::fs;
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -51,10 +53,6 @@ pub struct Inventory {
 }
 
 impl Policy {
-    pub fn load() -> Self {
-        crate::config::get().policy.clone()
-    }
-
     pub fn relocate(&self, path: &Path, home: &Path) -> PathBuf {
         for rule in &self.relocated_roots {
             if let Ok(relative) = path.strip_prefix(home.join(&rule.from)) {
@@ -64,7 +62,12 @@ impl Policy {
         path.to_owned()
     }
 
-    pub(crate) fn excludes_directory(&self, name: &str) -> bool {
+    pub fn fingerprint(&self) -> String {
+        let policy = serde_json::to_vec(self).expect("serializable policy");
+        crate::hex(&Sha256::digest(policy))
+    }
+
+    pub fn excludes_directory(&self, name: &str) -> bool {
         let folded = name.to_lowercase();
         self.excluded_directories.contains(&folded)
             || self
@@ -73,7 +76,7 @@ impl Policy {
                 .any(|part| folded.contains(&part.to_lowercase()))
     }
 
-    pub(crate) fn archive_member_allowed(&self, name: &str) -> bool {
+    pub fn archive_member_allowed(&self, name: &str) -> bool {
         let normalized = name.replace('\\', "/");
         let parts: Vec<_> = normalized.split('/').collect();
         if normalized.starts_with('/')
@@ -177,6 +180,7 @@ impl Policy {
             .find(|rule| path.starts_with(self.relocate(&rule.prefix, home)))
     }
 
+    #[cfg(any(test, feature = "scan"))]
     pub fn scan(&self, home: &Path) -> Inventory {
         let mut inventory = Inventory::default();
         for root in &self.roots {
@@ -187,6 +191,7 @@ impl Policy {
         inventory
     }
 
+    #[cfg(any(test, feature = "scan"))]
     fn walk(&self, directory: &Path, inventory: &mut Inventory) {
         let entries = match fs::symlink_metadata(directory).and_then(|meta| {
             if meta.is_dir() && !meta.file_type().is_symlink() {
@@ -261,4 +266,9 @@ impl Policy {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_policy() -> Policy {
+    serde_json::from_str(include_str!("test-policy.json")).expect("valid test policy")
 }

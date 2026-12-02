@@ -1,16 +1,17 @@
-[package]
-name = "omnigraph-ingest"
-version = "0.1.0"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
-description = "Import folders of documents into an Omnigraph knowledge graph and check that it stays current"
 license = "MIT"
 repository = "https://github.com/trainvent/omnigraph-ingest"
-readme = "README.md"
 keywords = ["omnigraph", "knowledge-graph", "ingest", "ocr", "document"]
-categories = ["command-line-utilities", "text-processing"]
 
-[dependencies]
+[workspace.dependencies]
+omnigraph-ingest-core = { path = "crates/omnigraph-ingest-core", version = "0.2.0" }
 chrono = "0.4.45"
 encoding_rs = "0.8.44"
 libc = "0.2.191"

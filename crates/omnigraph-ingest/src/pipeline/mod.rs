@@ -8,12 +8,12 @@ mod redact;
 #[cfg(test)]
 mod tests;
 
-use crate::{
-    check::{hash_file, hex},
-    inventory::Policy,
+use chrono::{DateTime, SecondsFormat, Utc};
+use omnigraph_ingest_core::{
+    check::hash_file,
+    hex,
     manifest::{DEFAULT_MAX_AGE_HOURS, FileObservation, Manifest, now_ms},
 };
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -171,11 +171,11 @@ pub fn verify(record: &Record) -> Result<()> {
     Ok(())
 }
 pub fn validate_source(source: &Manifest) -> Result<()> {
-    source.validate(&Policy::load(), now_ms(), DEFAULT_MAX_AGE_HOURS)?;
+    source.validate(crate::config::policy(), now_ms(), DEFAULT_MAX_AGE_HOURS)?;
     if !source.inventory.errors.is_empty() {
         return Err("source scan is incomplete".into());
     }
-    let policy = Policy::load();
+    let policy = crate::config::policy();
     let roots: Vec<_> = policy
         .roots
         .iter()
@@ -212,7 +212,7 @@ pub fn validate_source(source: &Manifest) -> Result<()> {
 }
 pub fn validate_expanded(expanded: &Expanded) -> Result<()> {
     validate_source(&expanded.source)?;
-    let policy = Policy::load();
+    let policy = crate::config::policy();
     let roots: Vec<_> = policy
         .roots
         .iter()

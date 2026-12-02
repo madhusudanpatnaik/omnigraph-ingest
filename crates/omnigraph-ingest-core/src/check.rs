@@ -1,18 +1,24 @@
 #[cfg(test)]
-use crate::inventory::ProjectMap;
+use crate::policy::ProjectMap;
 use crate::{
-    inventory::{Inventory, Policy},
     manifest::Manifest,
+    policy::{Inventory, Policy},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "scan"))]
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
+    path::PathBuf,
+};
+#[cfg(any(test, feature = "scan"))]
+use std::{
     fs::{self, File},
     io::Read,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
+#[cfg(any(test, feature = "scan"))]
 const HASH_CHUNK_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -72,6 +78,7 @@ pub struct Report {
     pub inventory: Inventory,
 }
 
+#[cfg(any(test, feature = "scan"))]
 pub fn hash_file(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|error| error.to_string())?;
     let before = file.metadata().map_err(|error| error.to_string())?;
@@ -111,14 +118,11 @@ pub fn hash_file(path: &Path) -> Result<String, String> {
     if before.len() != after.len() || before.modified().ok() != current.modified().ok() {
         return Err("file changed during check".into());
     }
-    Ok(hex(&hasher.finalize()))
+    Ok(crate::hex(&hasher.finalize()))
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-pub(crate) fn checked_path(policy: &Policy, home: &Path, uri: &str) -> Result<PathBuf, String> {
+#[cfg(any(test, feature = "scan"))]
+pub fn checked_path(policy: &Policy, home: &Path, uri: &str) -> Result<PathBuf, String> {
     let path = policy.local_path(uri, home)?;
     let root = policy
         .roots
@@ -388,7 +392,7 @@ mod tests {
                     .as_nanos(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            for root in &Policy::load().roots {
+            for root in &crate::policy::test_policy().roots {
                 fs::create_dir_all(home.join(root)).unwrap();
             }
             let path = home.join("Company/notes.txt");
@@ -410,14 +414,20 @@ mod tests {
                 project: "example".into(),
                 source: "file:original".into(),
                 uri: url::Url::from_file_path(&self.path).unwrap().into(),
-                content_hash: Some(hex(&Sha256::digest(b"original"))),
+                content_hash: Some(crate::hex(&Sha256::digest(b"original"))),
                 captured_at: Some("2026-11-14T00:00:00".into()),
                 gone_since: None,
                 bytes: Some(8),
             }
         }
         fn check(&self, rows: Vec<Source>) -> Report {
-            check(rows, &self.projects, &Policy::load(), &self.home, None)
+            check(
+                rows,
+                &self.projects,
+                &crate::policy::test_policy(),
+                &self.home,
+                None,
+            )
         }
     }
     impl Drop for Fixture {
@@ -519,7 +529,13 @@ mod tests {
     fn unknown_project_assignment_blocks_current_status() {
         let f = Fixture::new();
         let projects = ProjectMap { rules: vec![] };
-        let report = check(vec![], &projects, &Policy::load(), &f.home, None);
+        let report = check(
+            vec![],
+            &projects,
+            &crate::policy::test_policy(),
+            &f.home,
+            None,
+        );
         assert_eq!(report.status, "unverified");
         assert_eq!(report.unindexed_files[0].project, "unassigned");
     }
@@ -530,7 +546,7 @@ mod tests {
         let report = check(
             vec![f.source()],
             &f.projects,
-            &Policy::load(),
+            &crate::policy::test_policy(),
             &f.home,
             Some("example"),
         );
@@ -593,7 +609,7 @@ mod tests {
         let report = check(
             vec![container, member],
             &f.projects,
-            &Policy::load(),
+            &crate::policy::test_policy(),
             &f.home,
             Some("example"),
         );

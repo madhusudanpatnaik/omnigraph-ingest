@@ -3,7 +3,6 @@ use super::{
     Record, Result, digest, private_dir, read_json, validate_source, verify, write_bytes,
     write_json,
 };
-use crate::inventory::Policy;
 use mail_parser::MessageParser;
 use serde_json::json;
 use std::{
@@ -56,7 +55,7 @@ pub fn expand(input: &Path, output: &Path) -> Result<Expanded> {
                     continue;
                 }
                 let name = member.name()?.into_owned();
-                if member.is_symlink() || !Policy::load().archive_member_allowed(&name) {
+                if member.is_symlink() || !crate::config::policy().archive_member_allowed(&name) {
                     expanded.archive_exclusions.push(json!({"container":parent.file.path,"member":name,"reason":"excluded or unsafe archive member"}));
                     continue;
                 }
@@ -95,7 +94,7 @@ pub fn expand(input: &Path, output: &Path) -> Result<Expanded> {
                 if part.is_message() && !name.ends_with(".eml") {
                     name.push_str(".eml");
                 }
-                if !Policy::load().archive_member_allowed(&name) {
+                if !crate::config::policy().archive_member_allowed(&name) {
                     expanded.archive_exclusions.push(json!({"container":parent.file.path,"member":name,"reason":"excluded email attachment"}));
                     continue;
                 }
