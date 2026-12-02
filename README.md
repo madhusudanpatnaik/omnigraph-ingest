@@ -169,7 +169,7 @@ Imported tasks get `status: unverified`: they record what a document said, not t
 omnigraph-ingest --all                 # or --project SLUG
 ```
 
-This scans the folders, reads the graph's sources, and writes a private JSON report. Exit codes: `0` current, `1` changes found, `2` unverified or error. Unreadable folders, unassigned files and missing hashes never count as current.
+This scans the folders, reads the graph's sources, and writes a private JSON report. Exit codes: `0` current, `1` changes found, `2` unverified or error. Unreadable folders, unassigned files and missing hashes never count as current. Only imported sources (keys starting with `file:`) are checked; sources you record by hand, such as web pages or emails, have no file to compare and are left out.
 
 ### On a server
 

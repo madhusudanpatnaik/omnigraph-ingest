@@ -20,6 +20,9 @@ use std::{
 
 #[cfg(any(test, feature = "scan"))]
 const HASH_CHUNK_BYTES: usize = 1024 * 1024;
+/// Key prefix of sources the importer created. Other sources were recorded by
+/// hand (web pages, mails, conversations) and have no file to compare.
+const IMPORTED_SOURCE_PREFIX: &str = "file:";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Source {
@@ -167,7 +170,10 @@ pub fn check_manifest(
         .map(|file| (&file.path, file))
         .collect();
     let mut latest: BTreeMap<(String, String), Source> = BTreeMap::new();
-    for row in rows {
+    for row in rows
+        .into_iter()
+        .filter(|row| row.source.starts_with(IMPORTED_SOURCE_PREFIX))
+    {
         let key = (row.project.clone(), row.uri.clone());
         if latest
             .get(&key)
@@ -616,6 +622,17 @@ mod tests {
         assert_eq!(report.sources[0].state, "container_unchanged");
     }
 
+    #[test]
+    fn hand_recorded_sources_are_not_checked() {
+        let f = Fixture::new();
+        let mut web = f.source();
+        web.source = "example:repository".into();
+        web.uri = "https://example.com/repository".into();
+        web.content_hash = None;
+        let report = f.check(vec![f.source(), web]);
+        assert_eq!(report.status, "current");
+        assert_eq!(report.sources.len(), 1);
+    }
     #[test]
     fn latest_capture_wins() {
         let f = Fixture::new();
