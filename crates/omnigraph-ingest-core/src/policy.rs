@@ -7,16 +7,52 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const DEFAULT_EXCLUDED_DIRECTORIES: &[&str] = &[
+    "keyfiles",
+    "node_modules",
+    "build",
+    "dist",
+    "__pycache__",
+    "venv",
+    ".venv",
+];
+const DEFAULT_EXCLUDED_DIRECTORY_SUBSTRINGS: &[&str] = &["sandbox"];
+const DEFAULT_EXCLUDED_SUFFIXES: &[&str] = &[".key", ".pem", ".p12", ".pfx", ".jks", ".kdbx"];
+const DEFAULT_CREDENTIAL_NAMES: &[&str] = &["secret", "password", "credentials", "private_key"];
+
+/// What to scan and what to skip. Omitted exclusion lists use the defaults
+/// above; the fingerprint covers the effective lists, so writing a default out
+/// explicitly does not change it.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub roots: Vec<String>,
     #[serde(default)]
     relocated_roots: Vec<Relocation>,
+    #[serde(default = "default_excluded_directories")]
     excluded_directories: Vec<String>,
+    #[serde(default = "default_excluded_directory_substrings")]
     excluded_directory_substrings: Vec<String>,
+    #[serde(default = "default_excluded_suffixes")]
     excluded_suffixes: Vec<String>,
+    #[serde(default = "default_credential_names")]
     credential_names: Vec<String>,
+}
+
+fn owned(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+fn default_excluded_directories() -> Vec<String> {
+    owned(DEFAULT_EXCLUDED_DIRECTORIES)
+}
+fn default_excluded_directory_substrings() -> Vec<String> {
+    owned(DEFAULT_EXCLUDED_DIRECTORY_SUBSTRINGS)
+}
+fn default_excluded_suffixes() -> Vec<String> {
+    owned(DEFAULT_EXCLUDED_SUFFIXES)
+}
+fn default_credential_names() -> Vec<String> {
+    owned(DEFAULT_CREDENTIAL_NAMES)
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -271,4 +307,25 @@ impl Policy {
 #[cfg(test)]
 pub(crate) fn test_policy() -> Policy {
     serde_json::from_str(include_str!("test-policy.json")).expect("valid test policy")
+}
+
+#[cfg(test)]
+mod default_tests {
+    use super::*;
+
+    #[test]
+    fn omitted_lists_match_the_written_out_defaults_and_fingerprint() {
+        let minimal: Policy = serde_json::from_str(r#"{"roots":["Company"]}"#).unwrap();
+        let explicit: Policy = serde_json::from_value(serde_json::json!({
+            "roots": ["Company"],
+            "excluded_directories": DEFAULT_EXCLUDED_DIRECTORIES,
+            "excluded_directory_substrings": DEFAULT_EXCLUDED_DIRECTORY_SUBSTRINGS,
+            "excluded_suffixes": DEFAULT_EXCLUDED_SUFFIXES,
+            "credential_names": DEFAULT_CREDENTIAL_NAMES,
+        }))
+        .unwrap();
+        assert_eq!(minimal.fingerprint(), explicit.fingerprint());
+        assert!(minimal.excludes_directory("node_modules"));
+        assert!(minimal.excludes_directory("My-Sandbox"));
+    }
 }

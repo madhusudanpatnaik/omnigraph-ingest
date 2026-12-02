@@ -1,6 +1,7 @@
 mod config;
 mod pipeline;
 mod projects;
+mod setup;
 
 use omnigraph_ingest_core::{
     manifest::{DEFAULT_MAX_AGE_HOURS, Manifest, now_ms},
@@ -14,7 +15,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "Scan, import and check sources on a workstation. Checks never change the graph.\n\nomnigraph-ingest scan [--projects MAP.json] --output MANIFEST.json\nomnigraph-ingest (--project KEY | --all) [--projects MAP.json] [--target TARGET] [--output REPORT.json]\nomnigraph-ingest projects --output MAP.json\n\nWithout a project map, each top-level folder in a root is a project. `projects` writes that map for you to edit and set as project_map.\n\nPipeline commands: expand, extract, build, prepare, prune (use COMMAND --help).\nEvery command accepts --config FILE (default: $OMNIGRAPH_INGEST_CONFIG, then ~/.config/omnigraph-ingest/config.json).\nExit codes: 0 current, 1 changes found, 2 incomplete verification or error.";
+const HELP: &str = "Scan, import and check sources on a workstation. Checks never change the graph.\n\nomnigraph-ingest init [--target TARGET] [--graph GRAPH] [--root FOLDER]...\nomnigraph-ingest scan [--projects MAP.json] --output MANIFEST.json\nomnigraph-ingest (--project KEY | --all) [--projects MAP.json] [--target TARGET] [--output REPORT.json]\nomnigraph-ingest projects --output MAP.json\n\nWithout a project map, each top-level folder in a root is a project. `projects` writes that map for you to edit and set as project_map.\n\nPipeline commands: expand, extract, build, prepare, prune (use COMMAND --help).\nEvery command accepts --config FILE (default: $OMNIGRAPH_INGEST_CONFIG, then ~/.config/omnigraph-ingest/config.json).\nExit codes: 0 current, 1 changes found, 2 incomplete verification or error.";
 
 struct Args {
     scan: bool,
@@ -147,6 +148,9 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
     }
     let help = args.iter().any(|arg| arg == "--help" || arg == "-h");
     let home = PathBuf::from(env::var("HOME")?);
+    if args.first().is_some_and(|arg| arg == "init") && !help {
+        return setup::init(&args[1..], &config::path(config_path, &home), &home);
+    }
     if !help {
         config::init(config_path, &home)?;
     }

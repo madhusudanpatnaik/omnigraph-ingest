@@ -541,3 +541,74 @@ fn without_a_project_map_top_level_folders_become_projects() {
     assert_eq!(map["rules"][0]["slug"], "website");
     assert_eq!(map["rules"][0]["name"], "Website");
 }
+
+#[test]
+fn init_writes_a_minimal_config_that_works_and_never_overwrites_it() {
+    use std::io::Write;
+    let workspace = Workspace::new();
+    let config = workspace.directory.join("new-config.json");
+    let init = |args: &[&str], answers: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_omnigraph-ingest"))
+            .arg("init")
+            .args(args)
+            .env("HOME", &workspace.directory)
+            .env("OMNIGRAPH_INGEST_CONFIG", &config)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(answers.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let answered = init(&["--target", "local"], "knowledge\n~/Company, Projects\n");
+    assert!(
+        answered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&answered.stderr)
+    );
+    let written: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({"target":"local","graph":"knowledge","policy":{"roots":["Company","Projects"]}})
+    );
+    let again = init(&["--target", "t", "--graph", "g", "--root", "Company"], "");
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("already exists"));
+
+    fs::write(workspace.directory.join("Company/note.md"), b"note").unwrap();
+    let manifest = workspace.directory.join("init-manifest.json");
+    let scan = Command::new(env!("CARGO_BIN_EXE_omnigraph-ingest"))
+        .args(["scan", "--output"])
+        .arg(&manifest)
+        .env("HOME", &workspace.directory)
+        .env("OMNIGRAPH_INGEST_CONFIG", &config)
+        .output()
+        .unwrap();
+    assert!(
+        scan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&scan.stderr)
+    );
+}
+
+#[test]
+fn missing_config_points_to_init() {
+    let workspace = Workspace::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_omnigraph-ingest"))
+        .arg("--all")
+        .env("HOME", &workspace.directory)
+        .env(
+            "OMNIGRAPH_INGEST_CONFIG",
+            workspace.directory.join("absent.json"),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("omnigraph-ingest init"));
+}

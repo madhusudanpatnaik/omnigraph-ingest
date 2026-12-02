@@ -49,14 +49,23 @@ impl Config {
     }
 }
 
-/// Loads the configuration from `explicit`, `$OMNIGRAPH_INGEST_CONFIG` or
-/// `~/.config/omnigraph-ingest/config.json`, in that order.
-pub fn init(explicit: Option<PathBuf>, home: &Path) -> Result<(), String> {
-    let path = explicit
+/// `explicit`, then `$OMNIGRAPH_INGEST_CONFIG`, then
+/// `~/.config/omnigraph-ingest/config.json`.
+pub fn path(explicit: Option<PathBuf>, home: &Path) -> PathBuf {
+    explicit
         .or_else(|| env::var_os(CONFIG_ENV).map(PathBuf::from))
-        .unwrap_or_else(|| home.join(DEFAULT_CONFIG));
-    let bytes = fs::read(&path)
-        .map_err(|error| format!("Cannot read configuration {}: {error}", path.display()))?;
+        .unwrap_or_else(|| home.join(DEFAULT_CONFIG))
+}
+
+pub fn init(explicit: Option<PathBuf>, home: &Path) -> Result<(), String> {
+    let path = path(explicit, home);
+    let bytes = fs::read(&path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => format!(
+            "No configuration at {}. Create one with: omnigraph-ingest init",
+            path.display()
+        ),
+        _ => format!("Cannot read configuration {}: {error}", path.display()),
+    })?;
     let config: Config = serde_json::from_slice(&bytes)
         .map_err(|error| format!("Invalid configuration {}: {error}", path.display()))?;
     if config.policy.roots.is_empty() {

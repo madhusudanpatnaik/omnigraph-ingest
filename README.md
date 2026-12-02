@@ -49,40 +49,84 @@ The server package only needs `curl`.
 ## Set up
 
 1. Create the graph with [`schema.pg`](schema.pg), or add its `Project`, `Source` and `Passage` types and their edges to your schema. `prune` also reads `Decision`, `Task` and their `DocumentedIn` and `RequestedIn` links.
-2. On each workstation, copy [`config.example.json`](config.example.json) to `~/.config/omnigraph-ingest/config.json` and edit it. You can also point to a different file with `--config FILE` or `OMNIGRAPH_INGEST_CONFIG`.
-3. Optionally, review the project assignment. Without a project map, each top-level folder in a root is its own project, and files directly in a root belong to a project named after the root. To change that, write the current assignment to a file, edit it, and set it as `project_map`:
+2. On each workstation, create the configuration. `init` asks for the `omnigraph` CLI target, the graph ID and the folders to scan:
 
    ```sh
-   omnigraph-ingest projects --output ~/.config/omnigraph-ingest/project-map.json
+   omnigraph-ingest init
    ```
 
-   The map is a `rules` list. The first rule whose absolute `prefix` contains a file assigns that file's project, so put more specific prefixes first:
+   You can also pass the answers directly: `omnigraph-ingest init --target my-target --graph knowledge --root Documents/Company --root Projects`. It writes `~/.config/omnigraph-ingest/config.json` (or the file named by `--config` or `OMNIGRAPH_INGEST_CONFIG`) and never replaces an existing one.
+3. Check the result: `omnigraph-ingest --all`. Then decide whether the automatic project assignment fits (see below).
 
-   ```json
-   {"rules": [
-     {"prefix": "/home/me/Company/Website", "slug": "website", "name": "Website"},
-     {"prefix": "/home/me/Company", "slug": "company", "name": "Company"}
-   ]}
-   ```
+## Projects
 
-### Workstation configuration
+Every file belongs to one project. That's how the graph groups sources, and how checks report per project.
+
+**Automatic (no project map).** Each top-level folder in a scanned folder is a project. Files lying directly in a scanned folder belong to a project named after that folder. With `Documents/Company` scanned:
+
+| File | Project |
+| --- | --- |
+| `Documents/Company/Website/index.html` | `website` |
+| `Documents/Company/Shop/prices.xlsx` | `shop` |
+| `Documents/Company/notes.md` | `company` |
+
+Folders with the same name in different scanned folders share a project.
+
+**Your own project map.** When a project spans several folders, sits deeper than the top level, or should have a different name, write a project map. Start from the automatic assignment:
+
+```sh
+omnigraph-ingest projects --output ~/.config/omnigraph-ingest/project-map.json
+```
+
+Edit the file, then add `"project_map": ".config/omnigraph-ingest/project-map.json"` to the configuration. From then on, only the map decides. It's a list of rules; a file belongs to the first rule whose `prefix` it lies in:
+
+```json
+{"rules": [
+  {"prefix": "/home/me/Documents/Company/Shop/Receipts", "slug": "accounting", "name": "Accounting"},
+  {"prefix": "/home/me/Documents/Company/Shop", "slug": "shop", "name": "Shop"},
+  {"prefix": "/home/me/Projects/shop-website", "slug": "shop", "name": "Shop"},
+  {"prefix": "/home/me/Documents/Company/shop-plan.md", "slug": "shop", "name": "Shop"},
+  {"prefix": "/home/me/Documents/Company", "slug": "company", "name": "Company"}
+]}
+```
+
+- **One project, several places:** give the rules the same `slug` and `name`, like `shop` above.
+- **A single file** can be a prefix too, like `shop-plan.md`.
+- **Order matters:** put specific rules before general ones. `Receipts` comes before `Shop`, and the catch-all `Company` comes last.
+- `slug` is the project's permanent key in the graph; `name` is what people see.
+
+Without a catch-all rule, files outside every prefix stay unassigned, and checks report them as such.
+
+## Configuration
+
+`init` writes only what's needed:
+
+```json
+{
+  "target": "my-target",
+  "graph": "knowledge",
+  "policy": {"roots": ["Documents/Company", "Projects"]}
+}
+```
 
 | Key | Meaning |
 | --- | --- |
 | `target` | `omnigraph` CLI target used to read and write the graph |
 | `graph` | Graph ID |
-| `project_map` | Project map; relative paths start at `$HOME`. Without one, top-level folders become projects. `--projects` overrides it. |
+| `policy.roots` | Folders to scan; relative paths start at your home folder |
+| `project_map` | Your project map (see [Projects](#projects)); relative paths start at your home folder. `--projects` overrides it. |
 | `report_directory` | Where freshness reports go. Default: `~/.local/state/omnigraph-ingest/reports` |
-| `writer_actor` | Actor that `prune --apply` requires. Default: `act-agent` |
 | `ocr_languages` | Tesseract languages, such as `eng+deu`. Default: `eng` |
-| `policy.roots` | Folders to scan; relative paths start at `$HOME` |
-| `policy.relocated_roots` | Earlier locations of a root, so references to files that moved there still resolve |
-| `policy.excluded_directories` | Folder names to skip |
-| `policy.excluded_directory_substrings` | Skip folders whose names contain any of these, ignoring case |
-| `policy.excluded_suffixes` | File endings to skip, such as key files |
-| `policy.credential_names` | Skip files whose names contain any of these |
+| `writer_actor` | Actor that `prune --apply` requires. Default: `act-agent` |
+| `policy.relocated_roots` | Earlier locations of a root, so references to files that moved there still resolve: `[{"from": "Old/Place", "to": "New/Place"}]` |
+| `policy.excluded_directories` | Folder names to skip. Default: `keyfiles`, `node_modules`, `build`, `dist`, `__pycache__`, `venv`, `.venv` |
+| `policy.excluded_directory_substrings` | Skip folders whose names contain any of these, ignoring case. Default: `sandbox` |
+| `policy.excluded_suffixes` | File endings to skip. Default: `.key`, `.pem`, `.p12`, `.pfx`, `.jks`, `.kdbx` |
+| `policy.credential_names` | Skip files whose names contain any of these. Default: `secret`, `password`, `credentials`, `private_key` |
 
-Every manifest records a fingerprint of the `policy` section. If you change the policy, older manifests are rejected, so run a new scan. The server's `policy` must be identical.
+Hidden files and folders and symbolic links are always skipped. Setting an exclusion list replaces its default, so include the defaults you want to keep.
+
+Every manifest records a fingerprint of the effective `policy`. If you change it, older manifests are rejected, so run a new scan. A server must use the same `policy`.
 
 ## Import
 
@@ -127,7 +171,17 @@ omnigraph-ingest scan --output manifest.json                                  # 
 omnigraph-ingest-server --all --manifest manifest.json --output report.json   # server
 ```
 
-A manifest older than `--max-age-hours` (36 by default) makes the result unverified. Configure the server in `~/.config/omnigraph-ingest-server/config.json`, starting from [`server-config.example.json`](server-config.example.json), or pass `--config FILE` or set `OMNIGRAPH_INGEST_SERVER_CONFIG`:
+A manifest older than `--max-age-hours` (36 by default) makes the result unverified. Configure the server in `~/.config/omnigraph-ingest-server/config.json`, or pass `--config FILE` or set `OMNIGRAPH_INGEST_SERVER_CONFIG`:
+
+```json
+{
+  "graph": "knowledge",
+  "endpoint": "https://graph.example.com",
+  "tokens_file": ".config/omnigraph-ingest-server/tokens.json",
+  "policy": {"roots": ["Documents/Company", "Projects"]}
+}
+```
+
 
 | Key | Meaning |
 | --- | --- |
@@ -135,7 +189,7 @@ A manifest older than `--max-age-hours` (36 by default) makes the result unverif
 | `endpoint` | HTTPS origin of the Omnigraph server |
 | `tokens_file` | JSON file of actor tokens; relative paths start at `$HOME` |
 | `reader_actor` | Key in that file that holds the read-only token. Default: `act-reader` |
-| `policy` | The same `policy` section as the workstations |
+| `policy` | The same `policy` section as the workstations. The roots are relative to each workstation's home folder |
 
 The token is passed to `curl` on standard input, never as an argument.
 
