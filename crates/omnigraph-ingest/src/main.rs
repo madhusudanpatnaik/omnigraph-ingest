@@ -1,5 +1,6 @@
 mod config;
 mod pipeline;
+mod projects;
 
 use omnigraph_ingest_core::{
     manifest::{DEFAULT_MAX_AGE_HOURS, Manifest, now_ms},
@@ -13,7 +14,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "Scan, import and check sources on a workstation. Checks never change the graph.\n\nomnigraph-ingest scan [--projects MAP.json] --output MANIFEST.json\nomnigraph-ingest (--project KEY | --all) [--projects MAP.json] [--target TARGET] [--output REPORT.json]\n\nPipeline commands: expand, extract, build, prepare, prune (use COMMAND --help).\nEvery command accepts --config FILE (default: $OMNIGRAPH_INGEST_CONFIG, then ~/.config/omnigraph-ingest/config.json).\nExit codes: 0 current, 1 changes found, 2 incomplete verification or error.";
+const HELP: &str = "Scan, import and check sources on a workstation. Checks never change the graph.\n\nomnigraph-ingest scan [--projects MAP.json] --output MANIFEST.json\nomnigraph-ingest (--project KEY | --all) [--projects MAP.json] [--target TARGET] [--output REPORT.json]\nomnigraph-ingest projects --output MAP.json\n\nWithout a project map, each top-level folder in a root is a project. `projects` writes that map for you to edit and set as project_map.\n\nPipeline commands: expand, extract, build, prepare, prune (use COMMAND --help).\nEvery command accepts --config FILE (default: $OMNIGRAPH_INGEST_CONFIG, then ~/.config/omnigraph-ingest/config.json).\nExit codes: 0 current, 1 changes found, 2 incomplete verification or error.";
 
 struct Args {
     scan: bool,
@@ -93,19 +94,32 @@ fn read_snapshot(target: &str) -> Result<Snapshot, String> {
 }
 
 fn capture(args: &Args, home: &Path) -> Result<Manifest, String> {
-    let path = args
-        .projects
-        .as_ref()
-        .ok_or("No project map: pass --projects or set project_map in the configuration")?;
-    let projects: ProjectMap = fs::read(path)
-        .map_err(|error| {
-            format!(
-                "Cannot read reviewed project map {}: {error}",
-                path.display()
-            )
-        })
-        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))?;
+    let projects: ProjectMap = match &args.projects {
+        Some(path) => fs::read(path)
+            .map_err(|error| {
+                format!(
+                    "Cannot read reviewed project map {}: {error}",
+                    path.display()
+                )
+            })
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))?,
+        None => projects::derive(config::policy(), home)?,
+    };
     Ok(Manifest::capture(home, projects, config::policy()))
+}
+
+fn write_projects(args: &[String], home: &Path) -> Result<u8, Box<dyn std::error::Error>> {
+    let output = match args {
+        [flag, path] if flag == "--output" => PathBuf::from(path),
+        _ => return Err("usage: omnigraph-ingest projects --output MAP.json".into()),
+    };
+    let map = projects::derive(config::policy(), home)?;
+    report::save_new(&output, &serde_json::to_value(&map)?)?;
+    println!(
+        "{}",
+        json!({"project_map":output,"projects":map.rules.len()})
+    );
+    Ok(0)
 }
 
 fn split_config(args: Vec<String>) -> Result<(Option<PathBuf>, Vec<String>), String> {
@@ -127,6 +141,10 @@ fn split_config(args: Vec<String>) -> Result<(Option<PathBuf>, Vec<String>), Str
 
 fn run() -> Result<u8, Box<dyn std::error::Error>> {
     let (config_path, args) = split_config(env::args().skip(1).collect())?;
+    if args.first().is_some_and(|arg| arg == "--version") {
+        println!("omnigraph-ingest {}", env!("CARGO_PKG_VERSION"));
+        return Ok(0);
+    }
     let help = args.iter().any(|arg| arg == "--help" || arg == "-h");
     let home = PathBuf::from(env::var("HOME")?);
     if !help {
@@ -138,6 +156,9 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
     if help {
         println!("{HELP}");
         return Ok(0);
+    }
+    if args.first().is_some_and(|arg| arg == "projects") {
+        return write_projects(&args[1..], &home);
     }
     let args = parse(args, &home)?;
     if args.scan {

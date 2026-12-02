@@ -20,12 +20,23 @@ The server package can't read source files, import or write to the graph: that c
 
 ## Install
 
+Ready-made binaries exist for Linux (x86_64, ARM64) and macOS (Apple silicon):
+
 ```sh
-cargo install --locked --git https://github.com/trainvent/omnigraph-ingest omnigraph-ingest          # workstation
-cargo install --locked --git https://github.com/trainvent/omnigraph-ingest omnigraph-ingest-server   # server
+curl -fsSL https://raw.githubusercontent.com/trainvent/omnigraph-ingest/main/install.sh | sh                                # workstation
+curl -fsSL https://raw.githubusercontent.com/trainvent/omnigraph-ingest/main/install.sh | sh -s -- omnigraph-ingest-server  # server
 ```
 
-Add `--tag vX.Y.Z` to install a release. This needs Rust 1.98 or newer. At runtime, the workstation package also uses:
+This installs the latest release to `~/.local/bin` after checking its SHA-256 checksum. Add `--version vX.Y.Z` to pin a release, which keeps every machine on the same version, or `--dir DIR` to install elsewhere. `omnigraph-ingest --version` shows what's installed.
+
+To build from source instead (Rust 1.98 or newer):
+
+```sh
+cargo install --locked --git https://github.com/trainvent/omnigraph-ingest omnigraph-ingest
+cargo install --locked --git https://github.com/trainvent/omnigraph-ingest omnigraph-ingest-server
+```
+
+At runtime, the workstation package also uses:
 
 | Program | Needed for |
 | --- | --- |
@@ -39,7 +50,13 @@ The server package only needs `curl`.
 
 1. Create the graph with [`schema.pg`](schema.pg), or add its `Project`, `Source` and `Passage` types and their edges to your schema. `prune` also reads `Decision`, `Task` and their `DocumentedIn` and `RequestedIn` links.
 2. On each workstation, copy [`config.example.json`](config.example.json) to `~/.config/omnigraph-ingest/config.json` and edit it. You can also point to a different file with `--config FILE` or `OMNIGRAPH_INGEST_CONFIG`.
-3. Write a project map: a JSON object with a `rules` list. The first rule whose absolute `prefix` contains a file assigns that file's project, so put more specific prefixes first:
+3. Optionally, review the project assignment. Without a project map, each top-level folder in a root is its own project, and files directly in a root belong to a project named after the root. To change that, write the current assignment to a file, edit it, and set it as `project_map`:
+
+   ```sh
+   omnigraph-ingest projects --output ~/.config/omnigraph-ingest/project-map.json
+   ```
+
+   The map is a `rules` list. The first rule whose absolute `prefix` contains a file assigns that file's project, so put more specific prefixes first:
 
    ```json
    {"rules": [
@@ -54,7 +71,7 @@ The server package only needs `curl`.
 | --- | --- |
 | `target` | `omnigraph` CLI target used to read and write the graph |
 | `graph` | Graph ID |
-| `project_map` | Default project map; relative paths start at `$HOME`. Use `--projects` to choose a different one. |
+| `project_map` | Project map; relative paths start at `$HOME`. Without one, top-level folders become projects. `--projects` overrides it. |
 | `report_directory` | Where freshness reports go. Default: `~/.local/state/omnigraph-ingest/reports` |
 | `writer_actor` | Actor that `prune --apply` requires. Default: `act-agent` |
 | `ocr_languages` | Tesseract languages, such as `eng+deu`. Default: `eng` |
@@ -137,6 +154,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 `crates/omnigraph-ingest-core` holds the policy, manifest format and comparison; its `scan` feature adds file scanning and only the workstation package enables it.
+
+To release, set the new `version` in the root `Cargo.toml`, commit, and push a matching tag such as `v0.3.0`. The release workflow tests, builds both packages for every platform and publishes them with checksums.
 
 ## License
 

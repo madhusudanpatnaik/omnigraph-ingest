@@ -54,6 +54,10 @@ fn parse(args: Vec<String>) -> Result<Option<Args>, String> {
                 println!("{HELP}");
                 return Ok(None);
             }
+            "--version" => {
+                println!("omnigraph-ingest-server {}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
             "--all" | "--project" => {
                 if scope {
                     return Err("choose exactly one of --project or --all".into());

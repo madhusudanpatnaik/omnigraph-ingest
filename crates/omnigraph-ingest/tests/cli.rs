@@ -496,3 +496,48 @@ fn cleanup_refuses_admin_credentials_and_preserves_uncertain_write_receipts() {
         1
     );
 }
+
+#[test]
+fn without_a_project_map_top_level_folders_become_projects() {
+    let workspace = Workspace::new();
+    fs::create_dir(workspace.directory.join("Company/Website")).unwrap();
+    fs::write(
+        workspace.directory.join("Company/Website/index.md"),
+        b"page",
+    )
+    .unwrap();
+    fs::write(workspace.directory.join("Company/notes.md"), b"note").unwrap();
+    let manifest = workspace.directory.join("derived-manifest.json");
+    let scan = ingest()
+        .args(["scan", "--output"])
+        .arg(&manifest)
+        .env("HOME", &workspace.directory)
+        .output()
+        .unwrap();
+    assert!(
+        scan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&scan.stderr)
+    );
+    let payload: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let mut assigned: Vec<_> = payload["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["project_slug"].as_str().unwrap().to_owned())
+        .collect();
+    assigned.sort();
+    assert_eq!(assigned, ["company", "website"]);
+
+    let map = workspace.directory.join("project-map.json");
+    let written = ingest()
+        .args(["projects", "--output"])
+        .arg(&map)
+        .env("HOME", &workspace.directory)
+        .output()
+        .unwrap();
+    assert!(written.status.success());
+    let map: Value = serde_json::from_slice(&fs::read(&map).unwrap()).unwrap();
+    assert_eq!(map["rules"][0]["slug"], "website");
+    assert_eq!(map["rules"][0]["name"], "Website");
+}

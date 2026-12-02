@@ -1,7 +1,6 @@
 {
   "target": "my-graph-agent",
   "graph": "knowledge",
-  "project_map": ".config/omnigraph-ingest/project-map.json",
   "policy": {
     "roots": ["Documents/Company", "Projects"],
     "excluded_directories": ["keyfiles", "node_modules", "build", "dist", "__pycache__", "venv", ".venv"],
